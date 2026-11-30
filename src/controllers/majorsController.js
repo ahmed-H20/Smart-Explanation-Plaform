@@ -24,8 +24,10 @@ const filterObject = (req, res, next) => {
 	// Priority 2: query string ?field=<ObjectId> — treat as a DB filter, NOT a field projection
 	else if (req.query.field) {
 		findObject = { field: req.query.field };
-		// Remove from query so ApiFeatures.limitation() doesn't use it as a Mongoose select()
-		delete req.query.field;
+		// Tell getAllDocuments not to pass `field` on to ApiFeatures, where it would be
+		// used as a select(). (`delete req.query.field` doesn't work: in Express 5
+		// req.query is re-parsed from the URL on every access.)
+		req.omitQueryKeys = ["field"];
 	}
 
 	req.findObject = findObject;

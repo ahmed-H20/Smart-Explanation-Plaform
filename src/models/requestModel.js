@@ -76,9 +76,11 @@ const requestSchema = mongoose.Schema(
 
 // Files are private: add expiring signed URLs only when the request is
 // serialized, so the stored values stay plain filenames.
-// (`files` keeps its previous behavior of returning bare filenames.)
+// `files` is included too, so every private link the API hands out is signed
+// and keeps working when PRIVATE_UPLOADS=true.
 const addFileURLs = (doc, ret) => {
 	if (ret.demoFiles) ret.demoFiles = fileUrls("students/files", ret.demoFiles);
+	if (ret.files) ret.files = fileUrls("students/files", ret.files);
 	return ret;
 };
 requestSchema.set("toJSON", { transform: addFileURLs });

@@ -69,9 +69,14 @@ const getAllDocuments = (Model, name = "") =>
 			filter = req.findObject;
 		}
 
+		// Copy the query (req.query is read-only in Express 5) and drop keys a
+		// previous middleware already turned into a filter
+		const queryString = { ...req.query };
+		(req.omitQueryKeys || []).forEach((key) => delete queryString[key]);
+
 		const documentsCount = await Model.countDocuments();
 		// Query build
-		const productsData = new ApiFeatures(Model.find(filter), req.query)
+		const productsData = new ApiFeatures(Model.find(filter), queryString)
 			.filter()
 			.search(name)
 			.build()
