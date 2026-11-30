@@ -32,6 +32,6 @@ router
 	.route("/:id")
 	.get(protect(), getMajorIdValidator, getMajorById)
 	.patch(protect(), allowedTo("admin"), updateMajorValidator, updateMajor)
-	.delete(allowedTo("admin"), getMajorIdValidator, deleteMajor);
+	.delete(protect(), allowedTo("admin"), getMajorIdValidator, deleteMajor);
 
 module.exports = router;

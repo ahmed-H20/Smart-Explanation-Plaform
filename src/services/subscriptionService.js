@@ -72,15 +72,37 @@ const createSubscription = async ({ studentId, planId, req }) => {
 	try {
 		session.startTransaction();
 
-		// 4a. Deduct the plan price from the student's wallet balance
-		const balanceBefore = wallet.balanceUSD;
-		const balanceAfter = balanceBefore - plan.priceUSD;
+		// 4a. Re-check for an active subscription inside the transaction
+		const activeInTx = await Subscription.findOne({
+			studentId,
+			status: "active",
+		}).session(session);
+		if (activeInTx) {
+			throw new ApiError("You already have an active subscription", 409);
+		}
 
-		await Wallet.findByIdAndUpdate(
-			wallet._id,
+		// 4b. Deduct the plan price atomically — the filter guarantees the wallet
+		// is unlocked and still has enough balance at the moment of the update,
+		// so two concurrent purchases can't overdraw it.
+		const updatedWallet = await Wallet.findOneAndUpdate(
+			{
+				_id: wallet._id,
+				isLocked: false,
+				balanceUSD: { $gte: plan.priceUSD },
+			},
 			{ $inc: { balanceUSD: -plan.priceUSD } },
 			{ session, new: true },
 		);
+
+		if (!updatedWallet) {
+			throw new ApiError(
+				"Insufficient wallet balance or wallet is locked",
+				400,
+			);
+		}
+
+		const balanceAfter = updatedWallet.balanceUSD;
+		const balanceBefore = balanceAfter + plan.priceUSD;
 
 		// 4b. Record the debit as a WalletTransaction
 		// referenceId will be filled with the subscription _id after creation,
@@ -147,6 +169,18 @@ const createSubscription = async ({ studentId, planId, req }) => {
 
 		// Re-throw ApiError instances as-is; wrap unexpected DB errors
 		if (err instanceof ApiError) throw err;
+
+		// A concurrent purchase touched the same wallet/subscription and won the race
+		if (
+			err.code === 112 ||
+			(typeof err.hasErrorLabel === "function" &&
+				err.hasErrorLabel("TransientTransactionError"))
+		) {
+			throw new ApiError(
+				"Another subscription request is being processed. Please try again.",
+				409,
+			);
+		}
 
 		// Duplicate key from the partial unique index (race condition edge case)
 		if (err.code === 11000) {
@@ -215,7 +249,7 @@ const getSubscriptionById = async (subscriptionId, requestingUser) => {
 	}
 
 	// Students can only view their own subscription
-	const isAdmin = requestingUser.role === "Admin";
+	const isAdmin = requestingUser.role === "admin";
 	const isOwner =
 		subscription.studentId._id.toString() === requestingUser._id.toString();
 

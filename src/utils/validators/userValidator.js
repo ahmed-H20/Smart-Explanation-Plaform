@@ -430,7 +430,13 @@ const changeLoggedUserPasswordValidator = [
 		.withMessage("كلمة المرور الحالية مطلوبة")
 		.custom(async (cp, { req }) => {
 			//check current password
-			const isCorrectPassword = await bcrypt.compare(cp, req.user.password);
+			// password is select:false, so load it explicitly for this check
+			const userWithPassword = await req.user.constructor
+				.findById(req.user._id)
+				.select("+password");
+			const isCorrectPassword =
+				!!userWithPassword &&
+				(await bcrypt.compare(cp, userWithPassword.password));
 			if (!isCorrectPassword) {
 				throw new Error("كلمة المرور الحالية غير صحيحة");
 			}

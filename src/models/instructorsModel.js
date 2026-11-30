@@ -3,6 +3,7 @@ const bcrypt = require("bcrypt");
 
 const Country = require("./countryModel");
 const Wallet = require("./walletModel");
+const hideSecrets = require("./hideSecrets");
 
 const instructorsSchema = mongoose.Schema(
 	{
@@ -85,6 +86,8 @@ const instructorsSchema = mongoose.Schema(
 	},
 	{
 		timestamps: true,
+		toJSON: { transform: hideSecrets },
+		toObject: { transform: hideSecrets },
 	},
 );
 

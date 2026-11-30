@@ -7,6 +7,7 @@ const ApiError = require("../utils/ApiError");
 const studentModel = require("../models/studentsModel");
 const instructorModel = require("../models/instructorsModel");
 const ApiFeatures = require("../utils/ApiFeatures");
+const { toFileName } = require("../utils/fileUrl");
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -342,7 +343,8 @@ const uploadWithdrawReceipt = asyncHandler(async (req, res, next) => {
 
 	const transaction = await Transaction.findOneAndUpdate(
 		{ _id: transactionID, reason: "withdraw", receipt: null },
-		{ receipt: `${process.env.BASE_URL}/receipts/${receiptUrl}` },
+		// store just the filename; a signed URL is added when the transaction is returned
+		{ receipt: toFileName(receiptUrl, "receipts") || receiptUrl },
 		{ new: true, runValidators: true },
 	);
 
@@ -366,7 +368,9 @@ const uploadWithdrawReceipt = asyncHandler(async (req, res, next) => {
 //@route GET /wallets/withdrawelRequests
 // @access  Private (admin)
 const getAllWithdrawalRequests = asyncHandler(async (req, res, next) => {
-	const documentsCount = await Transaction.countDocuments();
+	const documentsCount = await Transaction.countDocuments({
+		reason: "withdraw",
+	});
 	// Query build
 	const productsData = new ApiFeatures(
 		Transaction.find({
@@ -443,7 +447,7 @@ const unLockWallet = asyncHandler(async (req, res, next) => {
 
 	const wallet = await Wallet.findOneAndUpdate(
 		{ userId: user._id, userType },
-		{ isLocked: true },
+		{ isLocked: false },
 		{ new: true },
 	);
 	if (!wallet)
@@ -470,7 +474,8 @@ const chargeWalletManually = asyncHandler(async (req, res, next) => {
 			(await instructorModel.findOne({ email }));
 
 		if (!user) {
-			return next(new ApiError("No user for this email", 404));
+			// throw (not return) so the catch block aborts and closes the session
+			throw new ApiError("No user for this email", 404);
 		}
 
 		const userType = user.constructor.modelName;

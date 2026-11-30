@@ -79,14 +79,24 @@ const forgetPasswordValidator = [
 		.withMessage("برجاء إدخال البريد الإلكتروني")
 		.isEmail()
 		.withMessage("برجاء إدخال بريد إلكتروني صحيح"),
+
+	validatorMiddleware,
 ];
 
 const verifyResetCodeValidator = [
+	body("email")
+		.notEmpty()
+		.withMessage("برجاء إدخال البريد الإلكتروني")
+		.isEmail()
+		.withMessage("برجاء إدخال بريد إلكتروني صحيح"),
+
 	body("resetCode")
 		.notEmpty()
-		.withMessage("برجاء إدخال رمز التحقق")
+		.withMessage("برجاء إدخال كود التحقق")
+		.isNumeric()
 		.isLength({ min: 6, max: 6 })
-		.withMessage("رمز التحقق يجب أن يكون مكون من 6 أرقام"),
+		.withMessage("كود التحقق يجب أن يكون 6 أرقام"),
+
 	validatorMiddleware,
 ];
 
@@ -96,11 +106,13 @@ const resetPasswordValidator = [
 		.withMessage("برجاء إدخال البريد الإلكتروني")
 		.isEmail()
 		.withMessage("برجاء إدخال بريد إلكتروني صحيح"),
+
 	body("newPassword")
 		.notEmpty()
 		.withMessage("برجاء إدخال كلمة المرور الجديدة")
 		.isLength({ min: 6 })
-		.withMessage("كلمة المرور الجديدة لا تقل عن 6 أرقام أو حروف"),
+		.withMessage("كلمة المرور لا تقل عن 6 حروف"),
+
 	validatorMiddleware,
 ];
 
@@ -108,8 +120,8 @@ module.exports = {
 	signupInstructorValidator,
 	loginValidator,
 	forgetPasswordValidator,
-	signupStudentValidator,
 	verifyResetCodeValidator,
 	resetPasswordValidator,
+	signupStudentValidator,
 };
 

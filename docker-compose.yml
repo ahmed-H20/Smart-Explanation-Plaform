@@ -11,6 +11,11 @@ services:
 
     restart: unless-stopped
 
+    # Keep uploaded files on the host so they survive `docker compose up --build`
+    # (without this, every deploy recreated the container and lost all uploads).
+    volumes:
+      - ./upload:/app/upload
+
     networks:
       - internal
       - traefik-proxy

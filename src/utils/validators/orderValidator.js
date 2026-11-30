@@ -18,14 +18,14 @@ const createOrderValidator = [
 			// Fetch offer with related request
 			const offer = await Offer.findById(offerId).populate("request");
 
+			// Check if offer exists (must come before reading its fields)
+			if (!offer || !offer.request) {
+				throw new Error("العرض غير موجود");
+			}
+
 			//offer finish and have prices
 			if (!offer.priceUSD || !offer.estimatedTime) {
 				throw new Error("العرض غير جاهز بعد لإنشاء طلب");
-			}
-
-			// Check if offer exists
-			if (!offer) {
-				throw new Error("العرض غير موجود");
 			}
 
 			// Ensure offer is accepted before creating order
@@ -65,14 +65,14 @@ const createLiveOrderValidator = [
 			// Fetch offer with related request
 			const offer = await Offer.findById(offerId).populate("request");
 
+			// Check if offer exists (must come before reading its fields)
+			if (!offer || !offer.request) {
+				throw new Error("العرض غير موجود");
+			}
+
 			//offer finish and have prices
 			if (!offer.priceUSD || !offer.estimatedTime) {
 				throw new Error("العرض غير جاهز بعد لإنشاء طلب");
-			}
-
-			// Check if offer exists
-			if (!offer) {
-				throw new Error("العرض غير موجود");
 			}
 
 			// Ensure offer is accepted before creating order
