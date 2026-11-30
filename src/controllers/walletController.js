@@ -7,6 +7,7 @@ const ApiError = require("../utils/ApiError");
 const studentModel = require("../models/studentsModel");
 const instructorModel = require("../models/instructorsModel");
 const ApiFeatures = require("../utils/ApiFeatures");
+const { toFileName } = require("../utils/fileUrl");
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -342,7 +343,8 @@ const uploadWithdrawReceipt = asyncHandler(async (req, res, next) => {
 
 	const transaction = await Transaction.findOneAndUpdate(
 		{ _id: transactionID, reason: "withdraw", receipt: null },
-		{ receipt: `${process.env.BASE_URL}/receipts/${receiptUrl}` },
+		// store just the filename; a signed URL is added when the transaction is returned
+		{ receipt: toFileName(receiptUrl, "receipts") || receiptUrl },
 		{ new: true, runValidators: true },
 	);
 

@@ -1,5 +1,6 @@
 /* eslint-disable prefer-arrow-callback */
 const mongoose = require("mongoose");
+const { fileUrls } = require("../utils/fileUrl");
 
 const requestSchema = mongoose.Schema(
 	{
@@ -73,16 +74,14 @@ const requestSchema = mongoose.Schema(
 	},
 );
 
-const addImageURL = (doc) => {
-	if (doc.demoFiles) {
-		doc.demoFiles = doc.demoFiles.map((file) => {
-			// لو already starts with http
-			if (file.startsWith("http")) return file;
-			return `${process.env.BASE_URL}/students/files/${file}`;
-		});
-	}
+// Files are private: add expiring signed URLs only when the request is
+// serialized, so the stored values stay plain filenames.
+// (`files` keeps its previous behavior of returning bare filenames.)
+const addFileURLs = (doc, ret) => {
+	if (ret.demoFiles) ret.demoFiles = fileUrls("students/files", ret.demoFiles);
+	return ret;
 };
-requestSchema.post("init", addImageURL);
-requestSchema.post("save", addImageURL);
+requestSchema.set("toJSON", { transform: addFileURLs });
+requestSchema.set("toObject", { transform: addFileURLs });
 
 module.exports = mongoose.model("Request", requestSchema);

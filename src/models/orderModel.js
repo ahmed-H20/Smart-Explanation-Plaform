@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { fileUrls } = require("../utils/fileUrl");
 
 const orderSchema = mongoose.Schema(
 	{
@@ -110,25 +111,15 @@ const orderSchema = mongoose.Schema(
 	},
 );
 
-//Add full file url
-const addFileURL = (doc) => {
-	if (doc.documents) {
-		doc.documents = doc.documents.map((file) => {
-			// لو already starts with http
-			if (file.startsWith("http")) return file;
-			return `${process.env.BASE_URL}/students/files/${file}`;
-		});
-	}
-	if (doc.quizzes) {
-		doc.quizzes = doc.quizzes.map((file) => {
-			// لو already starts with http
-			if (file.startsWith("http")) return file;
-			return `${process.env.BASE_URL}/students/files/${file}`;
-		});
-	}
+// Files are private: add expiring signed URLs only when the order is
+// serialized, so the stored values stay plain filenames.
+const addFileURLs = (doc, ret) => {
+	if (ret.documents) ret.documents = fileUrls("students/files", ret.documents);
+	if (ret.quizzes) ret.quizzes = fileUrls("students/files", ret.quizzes);
+	return ret;
 };
-orderSchema.post("init", addFileURL);
-orderSchema.post("save", addFileURL);
+orderSchema.set("toJSON", { transform: addFileURLs });
+orderSchema.set("toObject", { transform: addFileURLs });
 
 // populate chatId automatically
 orderSchema.pre(/^find/, function () {

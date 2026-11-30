@@ -26,11 +26,13 @@ const SubscriptionPlanRoutes = require("./src/routes/subscriptionplanRoutes");
 const Subscription = require("./src/routes/subscriptionRoutes");
 const HourlyPrices = require("./src/routes/CountryHourlyPricingRoutes");
 const chatRoutes = require("./src/routes/chatRoutes");
+const messagesRoutes = require("./src/routes/messagesRoutes");
 const notificationsRoutes = require("./src/routes/notificationsRoutes");
 const liveRoutes = require("./src/routes/liveRoutes");
 const { connectRedis } = require("./src/config/redis");
 const expireSubscriptions = require("./src/crons/Expiresubscriptions");
 const { responseFormatter } = require("./src/middlewares/responseFormatter");
+const { protectPrivateFiles } = require("./src/utils/fileUrl");
 const {
 	cookieParser,
 	getAllowedOrigins,
@@ -87,6 +89,8 @@ app.use(
 	}),
 );
 app.use(cookieParser);
+// private folders need a valid signed link when PRIVATE_UPLOADS=true
+app.use(protectPrivateFiles);
 // serve uploaded files; nosniff stops browsers from running an upload as HTML/JS
 app.use(
 	express.static(path.join("upload"), {
@@ -122,6 +126,7 @@ app.use("/api/v1/subscriptionPlan", SubscriptionPlanRoutes);
 app.use("/api/v1/subscriptions", Subscription);
 app.use("/api/v1/hourlyPrices", HourlyPrices);
 app.use("/api/v1/chats", chatRoutes);
+app.use("/api/v1/messages", messagesRoutes);
 app.use("/api/v1/notifications", notificationsRoutes);
 app.use("/api/v1/lives", liveRoutes);
 

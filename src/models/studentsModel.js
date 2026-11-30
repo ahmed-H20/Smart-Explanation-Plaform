@@ -4,6 +4,14 @@ const bcrypt = require("bcrypt");
 const Country = require("./countryModel");
 const Wallet = require("./walletModel");
 const hideSecrets = require("./hideSecrets");
+const { fileUrl } = require("../utils/fileUrl");
+
+// Hide secrets and give the private ID image an expiring signed URL
+const studentTransform = (doc, ret) => {
+	hideSecrets(doc, ret);
+	if (ret.idImage) ret.idImage = fileUrl("students/files", ret.idImage);
+	return ret;
+};
 
 const studentSchema = mongoose.Schema(
 	{
@@ -74,21 +82,18 @@ const studentSchema = mongoose.Schema(
 	},
 	{
 		timestamps: true,
-		toJSON: { transform: hideSecrets },
-		toObject: { transform: hideSecrets },
+		toJSON: { transform: studentTransform },
+		toObject: { transform: studentTransform },
 	},
 );
 
 const addImageURL = (doc) => {
-	// profile image
+	// profile image (public)
 	if (doc.profileImage && !doc.profileImage.startsWith("http")) {
 		doc.profileImage = `${process.env.BASE_URL}/students/profileImages/${doc.profileImage}`;
 	}
-
-	// id image
-	if (doc.idImage && !doc.idImage.startsWith("http")) {
-		doc.idImage = `${process.env.BASE_URL}/students/files/${doc.idImage}`;
-	}
+	// The ID image is private: its signed URL is added only when the document
+	// is serialized (studentTransform), so the stored value stays a filename.
 };
 studentSchema.post("init", addImageURL);
 studentSchema.post("save", addImageURL);

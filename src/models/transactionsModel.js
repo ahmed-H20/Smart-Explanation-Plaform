@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 
 const sendEmail = require("../utils/sendEmail");
 const Wallet = require("./walletModel");
+const { fileUrl } = require("../utils/fileUrl");
 
 const transactionsSchema = new mongoose.Schema(
 	{
@@ -81,6 +82,14 @@ const transactionsSchema = new mongoose.Schema(
 		strict: "throw",
 	},
 );
+
+// Withdrawal receipts are private: return an expiring signed URL
+const signReceipt = (doc, ret) => {
+	if (ret.receipt) ret.receipt = fileUrl("receipts", ret.receipt);
+	return ret;
+};
+transactionsSchema.set("toJSON", { transform: signReceipt });
+transactionsSchema.set("toObject", { transform: signReceipt });
 
 // ─────────────────────────────────────────────
 // Indexes

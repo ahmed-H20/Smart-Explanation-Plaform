@@ -1,22 +1,7 @@
 const mongoose = require("mongoose");
 const Message = require("../models/messagesModel");
 const Chat = require("../models/chatModel");
-
-// Return the chat only if the socket's user is one of its participants
-const getChatForUser = async (chatId, user) => {
-	if (!chatId || !mongoose.isValidObjectId(chatId)) return null;
-
-	const participantField =
-		user.role === "instructor"
-			? "participants.instructor"
-			: "participants.student";
-
-	return Chat.findOne({
-		_id: chatId,
-		[participantField]: user.id,
-		isActive: true,
-	});
-};
+const { getChatForUser } = require("../utils/chatAccess");
 
 module.exports = (io, socket) => {
 	// 🟢 join chat (only participants)

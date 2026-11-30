@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 
 const Request = require("./requestModel");
 const Instructor = require("./instructorsModel");
+const { fileUrls } = require("../utils/fileUrl");
 
 const offerSchema = mongoose.Schema(
 	{
@@ -80,18 +81,14 @@ offerSchema.pre(/^find/, async function () {
 	this.find({ isDeleted: { $ne: true } });
 });
 
-//Add full file url
-const addFileURL = (doc) => {
-	if (doc.allFiles) {
-		doc.allFiles = doc.allFiles.map((file) => {
-			// لو already starts with http
-			if (file.startsWith("http")) return file;
-			return `${process.env.BASE_URL}/students/files/${file}`;
-		});
-	}
+// Files are private: add expiring signed URLs only when the offer is
+// serialized, so the stored values stay plain filenames.
+const addFileURLs = (doc, ret) => {
+	if (ret.allFiles) ret.allFiles = fileUrls("students/files", ret.allFiles);
+	return ret;
 };
-offerSchema.post("init", addFileURL);
-offerSchema.post("save", addFileURL);
+offerSchema.set("toJSON", { transform: addFileURLs });
+offerSchema.set("toObject", { transform: addFileURLs });
 
 //Add currency
 offerSchema.pre("validate", async function () {
