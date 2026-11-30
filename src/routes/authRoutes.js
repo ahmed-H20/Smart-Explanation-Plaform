@@ -18,10 +18,15 @@ const {
 	loginValidator,
 	signupInstructorValidator,
 	forgetPasswordValidator,
-	signupStudentValidator,
 	verifyResetCodeValidator,
 	resetPasswordValidator,
+	signupStudentValidator,
 } = require("../utils/validators/authValidator");
+
+const {
+	authLimiter,
+	resetCodeLimiter,
+} = require("../middlewares/security");
 
 const router = express.Router();
 
@@ -31,19 +36,23 @@ router.post(
 	signupInstructorValidator,
 	signup(Instructors),
 );
-router.post("/instructors/login", loginValidator, login(Instructors));
+router.post("/instructors/login", authLimiter, loginValidator, login(Instructors));
 router.post(
 	"/instructors/forgetPassword",
+	authLimiter,
 	forgetPasswordValidator,
 	forgetPassword(Instructors),
 );
 router.post(
 	"/instructors/verifyResetCode",
+	authLimiter,
+	resetCodeLimiter,
 	verifyResetCodeValidator,
 	verifyResetCode(Instructors),
 );
 router.put(
 	"/instructors/resetPassword",
+	authLimiter,
 	resetPasswordValidator,
 	resetPassword(Instructors),
 );
@@ -56,19 +65,23 @@ router.post(
 	signupStudentValidator,
 	signup(Students),
 );
-router.post("/students/login", loginValidator, login(Students));
+router.post("/students/login", authLimiter, loginValidator, login(Students));
 router.post(
 	"/students/forgetPassword",
+	authLimiter,
 	forgetPasswordValidator,
 	forgetPassword(Students),
 );
 router.post(
 	"/students/verifyResetCode",
+	authLimiter,
+	resetCodeLimiter,
 	verifyResetCodeValidator,
 	verifyResetCode(Students),
 );
 router.put(
 	"/students/resetPassword",
+	authLimiter,
 	resetPasswordValidator,
 	resetPassword(Students),
 );

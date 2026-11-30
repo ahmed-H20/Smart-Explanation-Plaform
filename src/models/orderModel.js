@@ -98,6 +98,7 @@ const orderSchema = mongoose.Schema(
 		},
 		startedAt: Date,
 		completedAt: Date,
+		cancelledAt: Date,
 		isDeleted: {
 			type: Boolean,
 			default: false,

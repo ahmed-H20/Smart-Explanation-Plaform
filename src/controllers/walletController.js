@@ -366,7 +366,9 @@ const uploadWithdrawReceipt = asyncHandler(async (req, res, next) => {
 //@route GET /wallets/withdrawelRequests
 // @access  Private (admin)
 const getAllWithdrawalRequests = asyncHandler(async (req, res, next) => {
-	const documentsCount = await Transaction.countDocuments();
+	const documentsCount = await Transaction.countDocuments({
+		reason: "withdraw",
+	});
 	// Query build
 	const productsData = new ApiFeatures(
 		Transaction.find({
@@ -443,7 +445,7 @@ const unLockWallet = asyncHandler(async (req, res, next) => {
 
 	const wallet = await Wallet.findOneAndUpdate(
 		{ userId: user._id, userType },
-		{ isLocked: true },
+		{ isLocked: false },
 		{ new: true },
 	);
 	if (!wallet)
@@ -470,7 +472,8 @@ const chargeWalletManually = asyncHandler(async (req, res, next) => {
 			(await instructorModel.findOne({ email }));
 
 		if (!user) {
-			return next(new ApiError("No user for this email", 404));
+			// throw (not return) so the catch block aborts and closes the session
+			throw new ApiError("No user for this email", 404);
 		}
 
 		const userType = user.constructor.modelName;

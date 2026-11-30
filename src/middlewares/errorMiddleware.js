@@ -17,6 +17,13 @@ const sendErrorForProd = (res, err) => {
 };
 
 const GlobalError = (err, req, res, next) => {
+	// Upload problems (wrong file type, too large, ...) are client errors, not 500s
+	if (
+		err.name === "MulterError" ||
+		(err.storageErrors !== undefined && !err.statusCode)
+	) {
+		err.statusCode = 400;
+	}
 	err.statusCode = err.statusCode || 500;
 	err.status = err.status || "error";
 

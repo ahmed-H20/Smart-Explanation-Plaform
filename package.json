@@ -11,7 +11,7 @@
 		"dev": "nodemon server.js",
 		"start:api": "node server.js",
 		"start:worker": "node src/queues/email/emailWorkers.js",
-		"start:cron": "node src/jobs/Expiresubscriptions.js"
+		"start:cron": "node src/crons/cronRunner.js"
 	},
 	"dependencies": {
 		"@mux/mux-node": "^12.8.1",
@@ -21,7 +21,6 @@
 		"bcrypt": "^6.0.0",
 		"bullmq": "^5.70.4",
 		"cors": "^2.8.6",
-		"cros": "^1.1.0",
 		"crypto-js": "^4.2.0",
 		"dotenv": "^17.2.3",
 		"express": "^5.2.1",

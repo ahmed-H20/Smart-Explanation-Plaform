@@ -4,7 +4,6 @@ const asyncHandler = require("express-async-handler");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 
-const io = require("socket.io-client");
 const { generateToken } = require("../utils/generateToken");
 const ApiError = require("../utils/ApiError");
 const sendEmail = require("../utils/sendEmail");
@@ -25,13 +24,29 @@ const fileLocalUpdate = (req, res, next) => {
 	next();
 };
 
+// Fields a user must never set on themselves at signup (privilege / account state)
+const SIGNUP_FORBIDDEN_FIELDS = [
+	"_id",
+	"role",
+	"active",
+	"wallet",
+	"passChangedAt",
+	"passResetCode",
+	"passResetCodeExpire",
+	"passResetCodeVerified",
+	"createdAt",
+	"updatedAt",
+];
+
 // @desc signup user
 // @route /api/v1/auth/:model/signup
 // @access public
 const signup = (Model) =>
 	asyncHandler(async (req, res, next) => {
-		//1- create new user
-		const user = await Model.create(req.body);
+		//1- create new user (strip privileged fields so nobody can sign up as admin)
+		const body = { ...req.body };
+		SIGNUP_FORBIDDEN_FIELDS.forEach((field) => delete body[field]);
+		const user = await Model.create(body);
 
 		//2- generate token
 		const token = generateToken({ id: user._id });
@@ -189,21 +204,18 @@ const forgetPassword = (Model) =>
 				new ApiError(`There is no user with this email: ${req.body.email}`),
 			);
 
-		// 2- if exist generate 6 random numbers, hash it , save in db
-		// generate random 6 digits
-		const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
-		// hash 6 digits
+		// 2- if exist generate a cryptographically random 6-digit code, hash it, save in db
+		const resetCode = crypto.randomInt(100000, 1000000).toString();
 		const hashResetCode = crypto
 			.createHash("sha256")
 			.update(resetCode)
 			.digest("hex");
-		// save in db
 		user.passResetCode = hashResetCode;
 		user.passResetCodeExpire = Date.now() + 10 * 60 * 1000; //expire in +10 min from now
 		user.passResetCodeVerified = false;
 		await user.save();
 
-		// 3- send this code to email
+		// 3- send this code to the user's own email
 		await sendEmail({
 			to: user.email,
 			subject: "رمز إعادة تعيين كلمة المرور | Password Reset Code",
@@ -222,12 +234,13 @@ const forgetPassword = (Model) =>
 // @access Public
 const verifyResetCode = (Model) =>
 	asyncHandler(async (req, res, next) => {
-		// 1- take reset code , hash it , compare with db rest code
+		// 1- take email + reset code, hash the code, compare with db reset code
 		const hashResetCode = crypto
 			.createHash("sha256")
-			.update(req.body.resetCode.toString())
+			.update(String(req.body.resetCode))
 			.digest("hex");
 		const user = await Model.findOne({
+			email: req.body.email,
 			passResetCode: hashResetCode,
 			passResetCodeExpire: { $gt: Date.now() },
 		});
@@ -257,11 +270,13 @@ const resetPassword = (Model) =>
 				new ApiError(`There is no user with email: ${req.body.email}`, 404),
 			);
 
-		// 2- check if reset verify true
-		if (!user.passResetCodeVerified)
-			return next(new ApiError(`Reset code not verified!`, 400));
-
-		const token = generateToken({ id: user._id });
+		// 2- check if reset verify true and the code hasn't expired
+		if (
+			!user.passResetCodeVerified ||
+			!user.passResetCodeExpire ||
+			user.passResetCodeExpire.getTime() < Date.now()
+		)
+			return next(new ApiError(`Reset code not verified or expired!`, 400));
 
 		// 3- reset password and make others undefined and false
 		user.password = req.body.newPassword;
@@ -271,7 +286,8 @@ const resetPassword = (Model) =>
 		user.passResetCodeVerified = undefined;
 		await user.save();
 
-		// 4- generate new token and send with req
+		// 4- generate new token (after save, so it is newer than passChangedAt) and send with req
+		const token = generateToken({ id: user._id });
 		res.status(200).json({
 			message: "Password reset successfully✅",
 			token: token,

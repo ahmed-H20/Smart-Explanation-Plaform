@@ -1,29 +1,59 @@
+const mongoose = require("mongoose");
 const Message = require("../models/messagesModel");
 const Chat = require("../models/chatModel");
 
+// Return the chat only if the socket's user is one of its participants
+const getChatForUser = async (chatId, user) => {
+	if (!chatId || !mongoose.isValidObjectId(chatId)) return null;
+
+	const participantField =
+		user.role === "instructor"
+			? "participants.instructor"
+			: "participants.student";
+
+	return Chat.findOne({
+		_id: chatId,
+		[participantField]: user.id,
+		isActive: true,
+	});
+};
+
 module.exports = (io, socket) => {
-	// 🟢 join chat
-	socket.on("join_chat", (chatId) => {
-		socket.join(chatId);
-		console.log(`User joined chat: ${chatId}`);
+	// 🟢 join chat (only participants)
+	socket.on("join_chat", async (chatId) => {
+		try {
+			const chat = await getChatForUser(chatId, socket.user);
+			if (!chat) {
+				socket.emit("chat_error", { chatId, message: "Not allowed" });
+				return;
+			}
+			socket.join(chat._id.toString());
+		} catch (err) {
+			console.error("join_chat error:", err);
+		}
 	});
 
 	// 🟢 leave chat
 	socket.on("leave_chat", (chatId) => {
-		socket.leave(chatId);
+		if (typeof chatId === "string") socket.leave(chatId);
 	});
 
-	// 💬 send message
+	// 💬 send message (only participants)
 	socket.on("send_message", async (data) => {
 		try {
-			const { chatId, content } = data;
+			const { chatId, content } = data || {};
 
-			// ⚠️ validate (important)
-			if (!chatId || !content) return;
+			if (!chatId || typeof content !== "string" || !content.trim()) return;
+
+			const chat = await getChatForUser(chatId, socket.user);
+			if (!chat) {
+				socket.emit("chat_error", { chatId, message: "Not allowed" });
+				return;
+			}
 
 			// save message
 			const message = await Message.create({
-				chatId,
+				chatId: chat._id,
 				sender: {
 					id: socket.user.id,
 					type: socket.user.role === "student" ? "Student" : "Instructor",
@@ -32,38 +62,51 @@ module.exports = (io, socket) => {
 			});
 
 			// update last message
-			await Chat.findByIdAndUpdate(chatId, {
-				lastMessageId: message._id,
+			await Chat.findByIdAndUpdate(chat._id, {
+				lastMessage: message._id,
 			});
 
 			// 🔥 emit to room
-			socket.to(chatId).emit("new_message", message);
-
-			// 🔔 notification (optional)
-			// io.to(otherUserId).emit("notification", {...});
+			socket.to(chat._id.toString()).emit("new_message", message);
 		} catch (err) {
 			console.error("send_message error:", err);
 		}
 	});
 
-	// 👀 seen
-	socket.on("seen_message", async ({ messageId }) => {
-		await Message.findByIdAndUpdate(messageId, {
-			isSeen: true,
-			seenAt: new Date(),
-		});
+	// 👀 seen (only the other participant of the message's chat)
+	socket.on("seen_message", async ({ messageId } = {}) => {
+		try {
+			if (!messageId || !mongoose.isValidObjectId(messageId)) return;
 
-		io.emit("message_seen", { messageId });
+			const message = await Message.findById(messageId);
+			if (!message) return;
+
+			const chat = await getChatForUser(message.chatId, socket.user);
+			if (!chat) return;
+
+			// the sender can't mark their own message as seen
+			if (message.sender?.id?.toString() === socket.user.id.toString()) return;
+
+			message.isSeen = true;
+			message.seenAt = new Date();
+			await message.save();
+
+			io.to(chat._id.toString()).emit("message_seen", { messageId });
+		} catch (err) {
+			console.error("seen_message error:", err);
+		}
 	});
 
-	// ⌨️ typing
-	socket.on("typing", ({ chatId }) => {
+	// ⌨️ typing — only rooms the socket has actually joined (joining is checked above)
+	socket.on("typing", ({ chatId } = {}) => {
+		if (!chatId || !socket.rooms.has(chatId)) return;
 		socket.to(chatId).emit("typing", {
 			userId: socket.user.id,
 		});
 	});
 
-	socket.on("stop_typing", ({ chatId }) => {
+	socket.on("stop_typing", ({ chatId } = {}) => {
+		if (!chatId || !socket.rooms.has(chatId)) return;
 		socket.to(chatId).emit("stop_typing", {
 			userId: socket.user.id,
 		});

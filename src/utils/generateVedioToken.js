@@ -46,7 +46,7 @@ async function createMuxPlaybackTokens(playbackId) {
 	// https://image.mux.com/${playbackId}/thumbnail.png?token=${thumbnailToken}
 
 	return {
-		videoUrl: `https:stream.mux.com/${playbackId}.m3u8?token=${token}`,
+		videoUrl: `https://stream.mux.com/${playbackId}.m3u8?token=${token}`,
 		thumbnailUrl: `https://image.mux.com/${playbackId}/thumbnail.png?token=${thumbnailToken}`,
 	};
 }

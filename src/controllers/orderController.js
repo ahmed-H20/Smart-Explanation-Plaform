@@ -596,9 +596,49 @@ const getUploadVideoUrl = asyncHandler(async (req, res, next) => {
 	});
 });
 
+// Verify the `mux-signature` header: "t=<unix seconds>,v1=<hex hmac-sha256>"
+// HMAC is computed over `${t}.${rawBody}` with MUX_WEBHOOK_SECRET.
+const MUX_SIGNATURE_TOLERANCE_SECONDS = 5 * 60;
+const verifyMuxSignature = (req) => {
+	const secret = process.env.MUX_WEBHOOK_SECRET;
+	const header = req.get("mux-signature");
+	if (!secret || !header || !req.rawBody) return false;
+
+	const parts = {};
+	header.split(",").forEach((part) => {
+		const [key, value] = part.split("=");
+		if (key && value) parts[key.trim()] = value.trim();
+	});
+
+	const timestamp = Number(parts.t);
+	if (!parts.t || !parts.v1 || Number.isNaN(timestamp)) return false;
+	if (
+		Math.abs(Date.now() / 1000 - timestamp) > MUX_SIGNATURE_TOLERANCE_SECONDS
+	) {
+		return false;
+	}
+
+	const expected = crypto
+		.createHmac("sha256", secret)
+		.update(`${parts.t}.${req.rawBody.toString("utf8")}`)
+		.digest("hex");
+
+	const expectedBuf = Buffer.from(expected, "hex");
+	const receivedBuf = Buffer.from(parts.v1, "hex");
+	return (
+		expectedBuf.length === receivedBuf.length &&
+		crypto.timingSafeEqual(expectedBuf, receivedBuf)
+	);
+};
+
 //@desc get webhook to success
 //@route POST api/v1/orders/mux_webhook //DONE
 const handleMuxWebhook = asyncHandler(async (req, res, next) => {
+	// Reject anything not signed by Mux (otherwise anyone could mark videos "ready")
+	if (!verifyMuxSignature(req)) {
+		return res.status(401).json({ message: "Invalid webhook signature" });
+	}
+
 	const event = req.body;
 
 
@@ -734,27 +774,32 @@ const handleMuxWebhook = asyncHandler(async (req, res, next) => {
 //@route GET /api/v1/orders/videos
 //@access private all
 const getLoggedUserVideos = asyncHandler(async (req, res, next) => {
-	//1- get logged student order
-	let order;
+	//1- get ALL of the logged user's orders (not just the first one)
+	let orders;
 	const { role } = req.user;
 	if (role === "student") {
-		order = await Model.findOne({ student: req.user._id });
+		orders = await Model.find({ student: req.user._id, isDeleted: false });
 	} else if (role === "instructor") {
-		order = await Model.findOne({ instructor: req.user._id });
+		orders = await Model.find({ instructor: req.user._id, isDeleted: false });
 	} else {
 		return next(new ApiError("غير مصرح لك", 403));
 	}
 
-	//2- process videos
-	let videos = [];
-	if (order.videos && order.videos.length > 0) {
-		// Generate playback tokens for all videos in parallel
-		const results = await Promise.all(
-			order.videos.map((video) => createMuxPlaybackTokens(video.playbackId)),
-		);
+	//2- process ready videos (a user with no orders just gets an empty list)
+	const readyVideos = orders.flatMap((order) =>
+		(order.videos || [])
+			.filter((video) => video.status === "ready" && video.playbackId)
+			.map((video) => ({ orderId: order._id, playbackId: video.playbackId })),
+	);
 
-		videos = results.filter(Boolean);
-	}
+	// Generate playback tokens for all videos in parallel
+	const results = await Promise.all(
+		readyVideos.map(async ({ orderId, playbackId }) => {
+			const token = await createMuxPlaybackTokens(playbackId);
+			return token ? { orderId, ...token } : null;
+		}),
+	);
+	const videos = results.filter(Boolean);
 
 	//3- res
 	res.status(200).json({
@@ -817,8 +862,16 @@ const finishAndSubmitOrder = asyncHandler(async (req, res, next) => {
 		const instructorBalanceBefore = instructorWallet.balanceUSD;
 		instructorWallet.balanceUSD += order.instructorPriceUSD;
 		await instructorWallet.save({ session });
-		studentWallet.freezedBalanceUSD -= order.studentPriceUSD;
-		await studentWallet.save({ session });
+
+		// Only wallet-paid orders froze money on the student's wallet;
+		// subscription-paid orders used hours, so there is nothing to unfreeze.
+		if (order.paymentMethod !== "subscription") {
+			if (studentWallet.freezedBalanceUSD < order.studentPriceUSD) {
+				throw new ApiError("Student frozen balance is inconsistent", 500);
+			}
+			studentWallet.freezedBalanceUSD -= order.studentPriceUSD;
+			await studentWallet.save({ session });
+		}
 
 		// 6️⃣ create transaction for instructor
 		await Transaction.create(
@@ -856,7 +909,7 @@ const finishAndSubmitOrder = asyncHandler(async (req, res, next) => {
 			userType: "Student",
 			type: "order_completed",
 			title: "Order Completed 🎉",
-			body: `Your order for the request "${order.request.title}" has been completed successfully.`,
+			body: `Your order has been completed successfully.`,
 			data: { orderId: order._id },
 		});
 
@@ -894,46 +947,72 @@ const cancelOrder = asyncHandler(async (req, res, next) => {
 			throw new ApiError("ليس لديك صلاحية لإلغاء هذا الطلب", 403);
 		}
 
-		// 3️⃣ prevent cancel if completed
-		if (order.status === "completed") {
-			throw new ApiError("لا يمكن إلغاء طلب مكتمل", 400);
+		// 3️⃣ only cancel orders the instructor hasn't delivered yet
+		// (blocks double refunds of already-cancelled orders and cancelling after delivery)
+		if (!["paid", "in_progress"].includes(order.status)) {
+			throw new ApiError(
+				`لا يمكن إلغاء الطلب في حالته الحالية: ${order.status}`,
+				400,
+			);
+		}
+		if (order.paymentStatus !== "held") {
+			throw new ApiError("تم تسوية مبلغ هذا الطلب بالفعل", 400);
 		}
 
-		// 4️⃣ get student wallet
-		const studentWallet = await Wallet.findOne({
-			userId: order.student,
-			userType: "Student",
-		}).session(session);
+		if (order.paymentMethod === "subscription") {
+			// 4️⃣a refund subscription hours (the order was paid with hours, not money)
+			const offer = await Offer.findById(order.offer).session(session);
+			const hours = offer?.estimatedTime || 0;
 
-		if (!studentWallet) {
-			throw new ApiError("محفظة الطالب غير موجودة", 404);
+			const subscription = await Subscription.findOne({
+				studentId: order.student,
+				status: "active",
+			}).session(session);
+
+			if (subscription && hours > 0) {
+				subscription.numberOfHours += hours;
+				await subscription.save({ session });
+			}
+		} else {
+			// 4️⃣b refund wallet money
+			const studentWallet = await Wallet.findOne({
+				userId: order.student,
+				userType: "Student",
+			}).session(session);
+
+			if (!studentWallet) {
+				throw new ApiError("محفظة الطالب غير موجودة", 404);
+			}
+
+			if (studentWallet.freezedBalanceUSD < order.studentPriceUSD) {
+				throw new ApiError("الرصيد المجمد غير متسق", 500);
+			}
+
+			const balanceBeforeUSD = studentWallet.balanceUSD;
+
+			studentWallet.balanceUSD += order.studentPriceUSD;
+			studentWallet.freezedBalanceUSD -= order.studentPriceUSD;
+
+			await studentWallet.save({ session });
+
+			// create refund transaction
+			await Transaction.create(
+				[
+					{
+						wallet: studentWallet._id,
+						type: "credit",
+						status: "completed",
+						amountUSD: order.studentPriceUSD,
+						reason: "order_cancelled",
+						referenceId: order._id,
+						referenceModel: "Order",
+						balanceBeforeUSD,
+						balanceAfterUSD: studentWallet.balanceUSD,
+					},
+				],
+				{ session },
+			);
 		}
-
-		// 5️⃣ refund money
-		const balanceBefore = studentWallet.balance;
-
-		studentWallet.balance += order.studentPrice;
-		studentWallet.freezedBalance -= order.studentPrice;
-
-		await studentWallet.save({ session });
-
-		// 6️⃣ create refund transaction
-		await Transaction.create(
-			[
-				{
-					wallet: studentWallet._id,
-					type: "credit",
-					status: "completed",
-					amount: order.studentPrice,
-					reason: "order_cancelled",
-					referenceId: order._id,
-					referenceModel: "Order",
-					balanceBefore,
-					balanceAfter: studentWallet.balance,
-				},
-			],
-			{ session },
-		);
 
 		// 7️⃣ update order
 		order.status = "cancelled";
@@ -952,7 +1031,7 @@ const cancelOrder = asyncHandler(async (req, res, next) => {
 			userType: "Instructor",
 			type: "order_cancelled",
 			title: "Order Cancelled ❌",
-			body: `The student has cancelled the order for the request "${order.request.title}".`,
+			body: `The student has cancelled the order.`,
 			data: { orderId: order._id },
 		});
 
@@ -988,7 +1067,7 @@ const deleteOrder = asyncHandler(async (req, res, next) => {
 		userType: "Student",
 		type: "order_cancelled",
 		title: "Order Deleted ❌",
-		body: `Your order for the request "${order.request.title}" has been deleted by the administration.`,
+		body: `Your order has been deleted by the administration.`,
 		data: { orderId: order._id },
 	});
 
@@ -998,7 +1077,7 @@ const deleteOrder = asyncHandler(async (req, res, next) => {
 		userType: "Instructor",
 		type: "order_cancelled",
 		title: "Order Deleted ❌",
-		body: `The order for the request "${order.request.title}" has been deleted by the administration.`,
+		body: `An order assigned to you has been deleted by the administration.`,
 		data: { orderId: order._id },
 	});
 
@@ -1129,7 +1208,7 @@ const createLiveOrder = asyncHandler(async (req, res, next) => {
 		const live = await Live.create(
 			[
 				{
-					numberOfTotalSessions: req.body.numberOfSessions,
+					numberOfTotalSessions: req.body.numberOfTotalSessions, // same name the validator checks
 					numberOfCreatedSessions: 1, // session 1 is created now
 					numberOfHours: acceptedOffer.estimatedTime,
 					timeOfNextSession: req.body.timeOfNextSession,

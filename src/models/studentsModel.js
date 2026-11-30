@@ -3,6 +3,7 @@ const bcrypt = require("bcrypt");
 
 const Country = require("./countryModel");
 const Wallet = require("./walletModel");
+const hideSecrets = require("./hideSecrets");
 
 const studentSchema = mongoose.Schema(
 	{
@@ -71,7 +72,11 @@ const studentSchema = mongoose.Schema(
 			required: [true, "country is required"],
 		},
 	},
-	{ timestamps: true },
+	{
+		timestamps: true,
+		toJSON: { transform: hideSecrets },
+		toObject: { transform: hideSecrets },
+	},
 );
 
 const addImageURL = (doc) => {
